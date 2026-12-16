@@ -40,18 +40,40 @@ async function workspace(t, files) {
 }
 
 /** Mount the real route and return the summary the panel would receive. */
-async function summary({ profileDir, installDir, repoDir, skills, origins = {}, toolInfo, officialTools, extraOfficialTools, cold = false }) {
+async function summary({ profileDir, installDir, repoDir, skills, origins = {}, toolInfo, scopedToolInfo, agentSkills, officialTools, extraOfficialTools, cold = false, events = [], workingDirectory, toolsApi, capture }) {
   const routes = []
+  const skillListOptions = []
+  const agentSkillListOptions = []
+  const toolGetAllScopes = []
+  const session = { header: { cwd: repoDir }, snapshotEvents: () => events }
+  const tools = toolsApi ?? {
+    getAll: scope => {
+      toolGetAllScopes.push(scope)
+      return scope === undefined
+        ? (toolInfo === undefined ? [] : toolInfo)
+        : (scopedToolInfo === undefined ? [] : scopedToolInfo)
+    },
+  }
+  const scopedSkills = agentSkills === undefined ? undefined : {
+    list: async options => { agentSkillListOptions.push(options); return agentSkills },
+  }
+  const agent = scopedToolInfo === undefined && agentSkills === undefined ? undefined : {
+    ctx: {
+      reflect: {
+        get: name => (name === 'tools' ? tools : name === 'skills' ? scopedSkills : undefined),
+      },
+    },
+  }
   const ctx = {
     get: name => (name === 'profileContext'
       ? { name: 'test', dir: profileDir, installAnchor: join(installDir, 'package.json') }
-      : undefined),
+      : name === 'workingDirectory' ? workingDirectory : undefined),
     effect: fn => fn(),
     webServer: { register: route => { routes.push(route); return () => {} } },
-    sessions: { get: () => (cold ? undefined : { workingDirectory: repoDir, snapshotEvents: () => [] }) },
-    skills: { list: async () => skills },
-    tools: { definitions: () => (toolInfo === undefined ? [] : toolInfo) },
-    agents: { get: () => undefined },
+    sessions: { get: () => (cold ? undefined : session) },
+    skills: { list: async options => { skillListOptions.push(options); return skills } },
+    tools,
+    agents: { get: () => agent },
   }
   apply(ctx, {
     origins,
@@ -61,6 +83,12 @@ async function summary({ profileDir, installDir, repoDir, skills, origins = {}, 
   const response = { status: 0, body: '', writeHead (status) { this.status = status }, end (body) { this.body = body } }
   await routes[0].handler({ method: 'GET', url: '/usage/api/summary?sessionId=test' }, response)
   assert.equal(response.status, 200)
+  if (capture !== undefined) {
+    capture.skillListOptions = skillListOptions
+    capture.agentSkillListOptions = agentSkillListOptions
+    capture.toolGetAllScopes = toolGetAllScopes
+    capture.routes = routes
+  }
   return JSON.parse(response.body)
 }
 
@@ -325,4 +353,198 @@ test('cold session answers without resolving provenance', async t => {
   })
   const payload = await summary({ ...roots, skills: [], cold: true })
   assert.deepEqual(payload, { ok: true, available: false, skills: [], tools: [], mcp: [], availableSkills: [] })
+})
+
+test('toolInfo enumerates uncalled tools and MCP tools via getAll', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const payload = await summary({
+    ...roots,
+    skills: [],
+    toolInfo: [
+      { name: 'list_agents', description: 'List collaborating agents' },
+      { name: 'mcp__atprobe__list_ports', description: 'List serial ports' },
+      { name: 'mcp__atprobe__no_description', description: '' },
+    ],
+  })
+  assert.deepEqual(payload.toolInfo, {
+    list_agents: 'List collaborating agents',
+    mcp__atprobe__list_ports: 'List serial ports',
+  })
+})
+
+test('toolInfo reads agent-scoped tools when the host root only exposes run_code', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const payload = await summary({
+    ...roots,
+    skills: [],
+    toolInfo: [{ name: 'run_code', description: 'PTC program entry' }],
+    scopedToolInfo: [{ name: 'mcp__nwy_autotest__list_ports', description: 'List test-machine ports' }],
+  })
+  assert.equal(payload.toolInfo.run_code, 'PTC program entry')
+  assert.equal(payload.toolInfo['mcp__nwy_autotest__list_ports'], 'List test-machine ports')
+})
+
+test('availableSkills passes the live working directory and execution host to skills.list', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({
+    ...roots,
+    skills: [],
+    capture,
+    workingDirectory: {
+      get: () => join(roots.repoDir, 'local'),
+      host: () => ({ id: 'remote-host', cwd: join(roots.repoDir, 'remote') }),
+    },
+  })
+  assert.deepEqual(capture.skillListOptions[0], {
+    cwd: join(roots.repoDir, 'remote'),
+    host: 'remote-host',
+  })
+})
+
+test('availableSkills falls back to the Session header cwd without a working directory service', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({ ...roots, skills: [], capture })
+  assert.deepEqual(capture.skillListOptions[0], { cwd: roots.repoDir })
+})
+
+test('availableSkills falls back to the Session header when the working directory service fails', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({
+    ...roots,
+    skills: [],
+    capture,
+    workingDirectory: {
+      get: () => { throw new Error('not ready') },
+      host: () => { throw new Error('not ready') },
+    },
+  })
+  assert.deepEqual(capture.skillListOptions[0], { cwd: roots.repoDir })
+})
+
+test('availableSkills uses the Agent skill registry with the same lookup', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  const payload = await summary({
+    ...roots,
+    skills: [],
+    agentSkills: [{ name: 'preset-skill', description: 'preset skill', source: 'custom' }],
+    capture,
+    workingDirectory: { get: () => roots.homeDir },
+  })
+  assert.equal(capture.agentSkillListOptions.length, 1)
+  assert.equal(capture.agentSkillListOptions[0].cwd, roots.homeDir)
+  assert.equal(typeof capture.agentSkillListOptions[0].scope, 'object')
+  assert.equal(capture.skillListOptions.length, 0)
+  assert.equal(payload.availableSkills[0].name, 'preset-skill')
+})
+
+test('toolInfo reads the Agent root through ctx.tools.getAll(agent) once', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({
+    ...roots,
+    skills: [],
+    toolInfo: [{ name: 'run_code', description: 'PTC program entry' }],
+    scopedToolInfo: [{ name: 'mcp__atprobe__list_ports', description: 'List serial ports' }],
+    capture,
+  })
+  assert.equal(capture.toolGetAllScopes.length, 2)
+  assert.equal(capture.toolGetAllScopes[0], undefined)
+  assert.ok(capture.toolGetAllScopes[1] !== undefined && typeof capture.toolGetAllScopes[1] === 'object')
+})
+
+test('summary route declares authentication explicitly', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({ ...roots, skills: [], capture })
+  assert.equal(capture.routes.length, 1)
+  assert.equal(capture.routes[0].auth, 'required')
+})
+
+test('toolInfo falls back to the legacy definitions()/schemas() API', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const payload = await summary({
+    ...roots,
+    skills: [],
+    toolsApi: {
+      definitions: () => [{ name: 'legacy_definition', description: 'legacy definition' }],
+      schemas: () => [{ name: 'legacy_schema', description: 'legacy schema' }],
+    },
+  })
+  assert.deepEqual(payload.toolInfo, {
+    legacy_definition: 'legacy definition',
+    legacy_schema: 'legacy schema',
+  })
+})
+
+test('official runtime skill resolves through its installed provider package', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+    'app.asar/dsh/node_modules/@deepseek-ai/dsh/package.json': JSON.stringify({ name: '@deepseek-ai/dsh' }),
+    'app.asar/dsh/node_modules/@deepseek-ai/dsh-cua/package.json': JSON.stringify({ name: '@deepseek-ai/dsh-cua' }),
+  })
+  const payload = await summary({
+    ...roots,
+    skills: [{ name: 'computer-use', description: 'rules', source: 'runtime', provider: 'dsh-cua' }],
+  })
+  assert.equal(kindsOf(payload)['computer-use'], 'official')
+})
+
+test('runtime skill with an unknown provider stays other', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const payload = await summary({
+    ...roots,
+    skills: [{ name: 'mystery-runtime', description: 'rules', source: 'runtime', provider: 'unknown-provider' }],
+  })
+  assert.equal(kindsOf(payload)['mystery-runtime'], 'other')
+})
+
+test('summarize folds tool, MCP and skill calls and keeps interrupted calls out of running', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const events = [
+    { type: 'tool/call', seq: 1, time: 100, data: { turn: 1, step: 1, callId: 'c1', name: 'read', arguments: '{}' } },
+    { type: 'tool/result', seq: 2, time: 110, data: { turn: 1, step: 1, message: { toolCallId: 'c1' } } },
+    { type: 'tool/call', seq: 3, time: 120, data: { turn: 1, step: 2, callId: 'c2', name: 'mcp__atprobe__list_ports', arguments: '{}' } },
+    { type: 'step/end', seq: 4, time: 130, data: { turn: 1, step: 2 } },
+    { type: 'tool/call', seq: 5, time: 140, data: { turn: 1, step: 3, callId: 'c3', name: 'skill', arguments: JSON.stringify({ name: 'office' }) } },
+    { type: 'step/end', seq: 6, time: 150, data: { turn: 1, step: 3 } },
+    { type: 'tool/call', seq: 7, time: 160, data: { turn: 1, step: 4, callId: 'c4', name: 'read', arguments: '{}' } },
+    { type: 'tool/call', seq: 8, time: 170, data: { turn: 1, step: 5, callId: 'c5', name: 'mcp__file_sync__push', arguments: '{}' } },
+  ]
+  const payload = await summary({ ...roots, skills: [], events })
+  assert.deepEqual(payload.tools, [
+    { kind: 'tool', name: 'read', count: 2, lastTime: 160, lastSettled: false, running: 1 },
+  ])
+  assert.deepEqual(payload.mcp, [
+    { kind: 'mcp', name: 'list_ports', server: 'atprobe', count: 1, lastTime: 120, lastSettled: false, running: 0 },
+    { kind: 'mcp', name: 'push', server: 'file_sync', count: 1, lastTime: 170, lastSettled: false, running: 1 },
+  ])
+  assert.deepEqual(payload.skills, [
+    { kind: 'skill', name: 'office', count: 1, lastTime: 140, lastSettled: false, running: 0 },
+  ])
 })

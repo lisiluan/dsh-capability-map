@@ -4,9 +4,9 @@
  * Serves GET /usage/api/summary?sessionId=<id> on the harness web server:
  * folds the live session's event log into a capability-usage summary
  * (skill tool calls with their skill name, plus all other tool calls
- * aggregated by name) and lists the locally available skills from the
- * harness skill registry (ctx.skills) so the browser tab can also preview
- * capabilities this session has not called.
+ * aggregated by name), lists the locally available skills for the session's
+ * working directory and execution host, and returns tool descriptions so the
+ * browser tab can also preview capabilities this session has not called.
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
@@ -306,6 +306,23 @@ function skillPackageOf(skill) {
 }
 
 /**
+ * The official installation package a runtime skill's provider names, when
+ * one is installed. Runtime skills have no file path to walk up to a manifest,
+ * so an official package's provider label (e.g. dsh-cua's `computer-use`) is
+ * the only ownership hint available.
+ */
+function officialProviderPackage(provider, installDir) {
+  if (typeof provider !== 'string' || provider === '' || provider === 'runtime') return undefined
+  const scopeDir = installScopeDir(installDir)
+  if (scopeDir === undefined) return undefined
+  const base = provider.startsWith('@deepseek-ai/')
+    ? provider.slice('@deepseek-ai/'.length)
+    : provider
+  if (base === '' || base.includes('/') || base.includes('\\')) return undefined
+  return existsSync(join(scopeDir, base, 'package.json')) ? `@deepseek-ai/${base}` : undefined
+}
+
+/**
  * How a plugin package got installed, read from the specifier in the profile
  * manifest: a local dev link, a git-hosted checkout, or a registry version —
  * which is also what an install from the plugin market produces.
@@ -547,6 +564,10 @@ function skillKindOf(skill, provenance) {
     const owner = skillOwnerIndex(profileDir, installDir, kinds).get(skill.name)
     if (owner !== undefined) return owner.kind
   }
+  if (skill.source === 'runtime'
+    && officialProviderPackage(skill.provider, installDir) !== undefined) {
+    return 'official'
+  }
   if (typeof skill.path === 'string' && insideInstallation(skill.path, installDir)) return 'official'
   // Content shipped inside some package's node_modules is not a local dev
   // root, even when the profile does not declare that package: 其他 is honest.
@@ -665,20 +686,49 @@ export function apply(ctx, config = {}) {
   // never reach the host-side registry. So read the live agent's own `skills`
   // service —the same per-session source the "/" picker lists —and fall back
   // to the host registry only when the agent context is unavailable.
+  function skillLookupOptions(session) {
+    let cwd
+    let host
+    const workingDirectory = ctx.get?.('workingDirectory')
+    try {
+      const target = workingDirectory?.host?.(session)
+      if (target !== undefined && target !== null
+        && typeof target.id === 'string' && target.id !== ''
+        && typeof target.cwd === 'string' && target.cwd !== '') {
+        cwd = target.cwd
+        host = target.id
+      }
+    } catch { /* the service is not ready for this Session */ }
+    if (cwd === undefined) {
+      try {
+        const current = workingDirectory?.get?.(session)
+        if (typeof current === 'string' && current !== '') cwd = current
+      } catch { /* the service is not ready for this Session */ }
+    }
+    if (cwd === undefined) {
+      const headerCwd = session?.header?.cwd
+      if (typeof headerCwd === 'string' && headerCwd !== '') cwd = headerCwd
+    }
+    if (cwd === undefined) {
+      const legacyCwd = session?.workingDirectory
+      if (typeof legacyCwd === 'string' && legacyCwd !== '') cwd = legacyCwd
+    }
+    if (host !== undefined) return { cwd, host }
+    return cwd === undefined ? {} : { cwd }
+  }
+
   async function availableSkills(sessionId, session, provenance) {
-    const cwd = typeof session?.workingDirectory === 'string' && session.workingDirectory !== ''
-      ? session.workingDirectory
-      : undefined
+    const lookup = skillLookupOptions(session)
     try {
       const agent = ctx.agents?.get?.(sessionId)
       const scoped = agent?.ctx?.reflect?.get?.('skills')
       if (scoped && typeof scoped.list === 'function') {
         // `scope` selects the preset-composed layer —exactly what the
         // `skills/list` Remote behind the "/" menu resolves for the session.
-        return toSummaries(await scoped.list({ cwd, scope: agent }), provenance)
+        return toSummaries(await scoped.list({ ...lookup, scope: agent }), provenance)
       }
     } catch { /* fall through to the host registry */ }
-    return toSummaries(await ctx.skills.list({ cwd }), provenance)
+    return toSummaries(await ctx.skills.list(lookup), provenance)
   }
 
   /**
@@ -756,23 +806,60 @@ export function apply(ctx, config = {}) {
         }
       }
     }
-    try { collect(ctx.tools?.definitions?.()) } catch { /* host registry unavailable */ }
-    try {
-      const agent = ctx.agents?.get?.(sessionId)
-      const scoped = agent?.ctx?.reflect?.get?.('tools')
-      if (scoped) {
-        if (typeof scoped.definitions === 'function') collect(scoped.definitions())
-        if (typeof scoped.schemas === 'function') collect(scoped.schemas())
-        if (typeof scoped.definitions === 'function') { try { collect(scoped.definitions(agent)) } catch { /* scope not accepted */ } }
-        if (typeof scoped.schemas === 'function') { try { collect(scoped.schemas(agent)) } catch { /* scope not accepted */ } }
+    // DSH 0.2.3+ exposes getAll(scope?) and removed definitions()/schemas().
+    // The unscoped view covers the deployment registry; the Agent-scoped view
+    // lists the entries the Agent's selected root declares to the model. Under
+    // a PTC root that list is only `run_code`: bindings inside programs are not
+    // enumerable through ctx.tools, so keeping both views still adds the
+    // deployment's entries. Older hosts keep the definitions()/schemas() path.
+    const collectRegistry = (registry, scope) => {
+      if (registry === null || registry === undefined) return false
+      if (typeof registry.getAll === 'function') {
+        try {
+          collect(registry.getAll(scope))
+          return true
+        } catch { return false /* root unavailable */ }
       }
-    } catch { /* session registry unavailable */ }
+      let installed = false
+      for (const method of ['definitions', 'schemas']) {
+        if (typeof registry[method] !== 'function') continue
+        try {
+          collect(registry[method]())
+          installed = true
+        } catch { /* method unavailable */ }
+        if (scope !== undefined) {
+          try {
+            collect(registry[method](scope))
+            installed = true
+          } catch { /* scope not accepted */ }
+        }
+      }
+      return installed
+    }
+    collectRegistry(ctx.tools)
+    let agent
+    try { agent = ctx.agents?.get?.(sessionId) } catch { /* session registry unavailable */ }
+    if (agent !== undefined) {
+      const readAgentRoot = typeof ctx.tools?.getAll === 'function'
+        ? collectRegistry(ctx.tools, agent)
+        : false
+      if (!readAgentRoot) {
+        try {
+          const scoped = agent.ctx?.reflect?.get?.('tools')
+          if (scoped !== undefined && scoped !== null && scoped !== ctx.tools) {
+            collectRegistry(scoped, agent)
+          }
+        } catch { /* session registry unavailable */ }
+      }
+    }
     return Object.keys(map).length > 0 ? map : undefined
   }
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: ROUTE,
+    // Session events and profile locations are private to the authenticated UI.
+    auth: 'required',
     handler: async (req, res) => {
       if (req.method !== 'GET') {
         writeJson(res, 405, { ok: false, error: { code: 'method-error', message: 'method not allowed' } })

@@ -6,7 +6,7 @@
  * "+" add panel; the body slot renders a filterable card grid of the
  * skills / tools / MCP tools the session has called, fetched from the Host
  * route /usage/api/summary. A header toggle previews every locally
- * available skill (uncalled ones show 0 calls).
+ * available skill, tool and MCP tool (uncalled ones show 0 calls).
  */
 window.__ModuleLoader__.load({
   id: 'dsh-capability-map',
@@ -509,7 +509,7 @@ window.__ModuleLoader__.load({
               : null),
           h('button', {
             className: `cmap-toggle ${showAll ? 'active' : ''}`,
-            title: showAll ? '只显示本会话调用过的能力' : '显示本会话可用的全部技能（未调用的计 0 次）',
+            title: showAll ? '只显示本会话调用过的能力' : '显示本会话可用的全部技能、工具与 MCP 工具（未调用的计 0 次）',
             onClick: () => setShowAll(v => !v),
           }, showAll ? '仅本会话' : '显示全部'),
           h('button', {
@@ -540,7 +540,7 @@ window.__ModuleLoader__.load({
               id: 'capability-map',
               order: 120,
               title: () => '能力地图',
-              description: () => '会话调用的技能与工具汇总，可预览全部本地可用技能',
+              description: () => '会话调用过的技能、工具与 MCP 工具汇总，可预览全部本地可用能力',
               icon: guideIcon,
             }],
           }))

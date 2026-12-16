@@ -4,11 +4,11 @@
 
 A [DeepSeek Harness (DSH)](https://github.com/deepseek-ai) plugin that adds a native right-sidebar tab: a **capability map** of the current session.
 
-It shows a card grid of every skill, tool and MCP tool the session has actually invoked — with category filters and per-capability call counts — so you can see at a glance which capabilities are really being used. A "Show all" toggle also previews every locally available skill (unused ones show 0 calls); by default only the current session is shown.
+It shows a card grid of every skill, tool and MCP tool the session has actually invoked — with category filters and per-capability call counts — so you can see at a glance which capabilities are really being used. A "Show all" toggle also previews every locally available skill, tool and MCP tool (unused ones show 0 calls); by default only the current session is shown.
 
 ## Features
 
-- **Card grid** — icon, name and a provenance badge per capability (内置 / 市场 / Git / 本地 / 项目 / 用户 / 其他, or the MCP server name); hovering shows the tool or skill description. Cards sort by badge priority by default, with a toggle for call-count order.
+- **Card grid** — icon, name and a provenance badge per capability (内置 / 市场 / Git / 本地 / 项目 / 用户 / 其他; MCP cards show 本地/远程 access when known, otherwise the server name); hovering shows the tool or skill description. Cards sort by badge priority by default, with a toggle for call-count order.
   `内置` means "proven to come from the DSH installation itself"; anything whose origin cannot be located reads `其他` instead.
 - **Category filters** — All / Skills / Tools / MCP, with count badges.
 - **Search** — header search narrows skills, tools and MCP tools by name, by badge text (e.g. `其他`), or by MCP server.
@@ -24,7 +24,8 @@ It shows a card grid of every skill, tool and MCP tool the session has actually 
 ### Provenance badges
 
 Every card carries exactly one badge. Skills and tools use the seven origin
-kinds below; MCP tools show their server name instead. The host resolves a
+kinds below; MCP tools show their 本地/远程 access when known, otherwise
+their server name. The host resolves a
 skill's kind and, for tools, sends the declared `origins` and the installation's
 official tool names; the browser matches wire names and renders the result.
 
@@ -43,8 +44,9 @@ official tool names; the browser matches wire names and renders the result.
 1. an explicit root decides first: `project-dsh` / `project-agents` → 项目, `user-dsh` / `user-agents` → 用户 (a project skill inside a JS repository would otherwise be attributed to the repository's own `package.json`);
 2. the instruction file's `path` walked up to the nearest `package.json`: an `officialPackages` name is `official`; any other name is classified from the profile's dependency specifier (`market` / `git` / `local`); a manifest the profile does not declare falls through instead of settling on 其他;
 3. a `bundled` skill whose registry path was rewritten has no manifest above it, so the name is looked up in an index built by scanning the `skills/` and `assets/` directories of every package the profile declares and every package the installation ships;
-4. a path inside the installation tree is `official`;
-5. otherwise the registry `source` decides: `custom` → 本地, and anything left over — including a bare `bundled` — is 其他. Content that sits under a package's `node_modules` while the profile does not declare that package stays 其他 rather than claiming 本地.
+4. a `runtime` skill has no file path; when its `provider` names an installed official package (for example `dsh-cua` → `computer-use`), it is `official`;
+5. a path inside the installation tree is `official`;
+6. otherwise the registry `source` decides: `custom` → 本地, and anything left over — including a bare `bundled` — is 其他. Content that sits under a package's `node_modules` while the profile does not declare that package stays 其他 rather than claiming 本地.
 
 `bundled` alone is **not** official evidence: an installed third-party bundle ships its skills under `node_modules/<pkg>/skills/…` and reports the same source. A skill this session called that no longer exists in the catalog also falls back to `其他`.
 
@@ -54,7 +56,7 @@ official tool names; the browser matches wire names and renders the result.
 2. otherwise the installation's own tool names earn 内置: the shipped `OFFICIAL_TOOL_NAMES`, every name discovered by scanning the installed `@deepseek-ai/dsh-tool-*` packages, and every name the shipped `docs/tool-catalog.md` lists for an official package this installation contains — so bundle tools such as `exit_plan_mode` and `plugin_market` count, and a DSH upgrade needs no plugin release;
 3. every other tool stays 其他.
 
-**MCP tools** always show their orange server-name badge; an `origins` entry does not apply to them.
+**MCP tools** show their 本地/远程 access badge when the server transport is known, otherwise the orange server-name badge; an `origins` entry does not apply to them.
 
 **Card order** — the 标签 / 次数 toggle at the right edge of the filter row
 picks the primary key; it applies to every tab and to the search results:
@@ -106,7 +108,7 @@ The `dsh.bundle.patch` in `cordis.patch.yml` inserts the plugin, and the `dsh.cl
 
 1. Open a session and click **“+”** on the right-sidebar tab strip.
 2. Click the **Capability map** card in the Guide grid.
-3. The panel auto-refreshes every 5 s; use "Show all" to preview all locally available skills.
+3. The panel auto-refreshes every 5 s; use "Show all" to preview all locally available skills, tools and MCP tools.
 
 ## License
 
