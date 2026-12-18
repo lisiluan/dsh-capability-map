@@ -84,7 +84,7 @@ profile 的依赖表与安装根目录取自运行时 profile 上下文（兜底
 ```json
 {
   "dependencies": {
-    "dsh-capability-map": "^1.4.0"
+    "dsh-capability-map": "^1.5.0"
   }
 }
 ```

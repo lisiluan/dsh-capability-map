@@ -97,7 +97,7 @@ This package follows the DSH bundle/plugin convention:
 ```json
 {
   "dependencies": {
-    "dsh-capability-map": "^1.4.0"
+    "dsh-capability-map": "^1.5.0"
   }
 }
 ```
