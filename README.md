@@ -14,7 +14,7 @@ It shows a card grid of every skill, tool and MCP tool the session has actually 
 - **Search** — header search narrows skills, tools and MCP tools by name, by badge text (e.g. `其他`), or by MCP server.
 - **Show all** — previews every capability the session can call, not only the invoked ones (unused show 0 calls).
 - **Auto refresh** — every 5 seconds, plus a manual refresh button.
-- **Native tab** — registered via the standard `sidebarRightTabs` channel; compatible with Better Sidebar.
+- **Native tab** — registered via the standard `sidebarRightTabs` channel; when Better Sidebar is installed, the same panel is also offered as a tab in its bottom workbench.
 
 ## How it works
 
@@ -106,9 +106,9 @@ The `dsh.bundle.patch` in `cordis.patch.yml` inserts the plugin, and the `dsh.cl
 
 ## Usage
 
-1. Open a session and click **“+”** on the right-sidebar tab strip.
-2. Click the **Capability map** card in the Guide grid.
-3. The panel auto-refreshes every 5 s; use "Show all" to preview all locally available skills, tools and MCP tools.
+1. Open a session and click **“+”** on the right-sidebar tab strip, or open Better Sidebar's bottom workbench and click its **“+”**.
+2. Click the **Capability map** card in the Guide grid (or the capability-map entry in the bottom workbench menu).
+3. The panel auto-refreshes every 5 s while visible; use "Show all" to preview all locally available skills, tools and MCP tools.
 
 ## License
 

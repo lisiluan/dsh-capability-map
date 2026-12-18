@@ -6,7 +6,9 @@
  * "+" add panel; the body slot renders a filterable card grid of the
  * skills / tools / MCP tools the session has called, fetched from the Host
  * route /usage/api/summary. A header toggle previews every locally
- * available skill, tool and MCP tool (uncalled ones show 0 calls).
+ * available skill, tool and MCP tool (uncalled ones show 0 calls). When Better
+ * Sidebar is installed, a bottom-only descriptor offers the same panel in its
+ * bottom workbench.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-capability-map',
@@ -301,6 +303,9 @@ window.__ModuleLoader__.load({
 
     function UsagePanel(props) {
       const sessionId = props.sessionId
+      // The bottom workbench keeps inactive tabs mounted; only the active,
+      // expanded panel should poll. Native right-sidebar slots pass no prop.
+      const visible = props.visible !== false
       const [data, setData] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
       const [busy, setBusy] = React.useState(false)
@@ -330,10 +335,11 @@ window.__ModuleLoader__.load({
       }, [sessionId])
 
       React.useEffect(() => {
+        if (!visible) return undefined
         void refresh()
         const timer = setInterval(() => { void refresh() }, 5000)
         return () => clearInterval(timer)
-      }, [refresh])
+      }, [refresh, visible])
 
       const byKind = {
         skill: [...(data?.skills ?? [])],
@@ -521,6 +527,17 @@ window.__ModuleLoader__.load({
         h('div', { className: 'cmap-scroll' }, body))
     }
 
+    /**
+     * Better Sidebar's bottom workbench mounts its tabs directly instead of
+     * through a native slot: hand the session scope to the same panel.
+     */
+    function CapabilityMapDock(props) {
+      return h(UsagePanel, {
+        sessionId: props?.scope?.sessionId,
+        visible: props?.visible,
+      })
+    }
+
     return {
       inject: ['slots', 'sidebarRightTabs'],
       apply(ctx) {
@@ -570,6 +587,27 @@ window.__ModuleLoader__.load({
             }
           }
         }), 'dsh-capability-map: capability-map tab registration')
+
+        // Better Sidebar's bottom workbench has its own tab registry. Offer
+        // the same panel there when that plugin is installed, without adding
+        // a second native right-sidebar type: `bottomOnly` keeps it out of the
+        // native sidebar's guide while the bottom "+" menu offers it.
+        ctx.effect(() => ctx.inject(['betterSidebar'], (bag) => {
+          const sidebar = bag.get('betterSidebar')
+          if (sidebar === undefined || typeof sidebar.registerTab !== 'function') return undefined
+          const dispose = sidebar.registerTab({
+            id: KIND,
+            title: () => '能力地图',
+            description: () => '会话调用过的技能、工具与 MCP 工具汇总，可预览全部本地可用能力',
+            icon: size => guideIcon({ size }),
+            order: 130,
+            bottomOnly: true,
+            single: true,
+            available: (_ctx, scope) => typeof scope?.sessionId === 'string' && scope.sessionId !== '',
+            component: CapabilityMapDock,
+          })
+          return typeof dispose === 'function' ? dispose : undefined
+        }), 'dsh-capability-map: bottom workbench tab')
       },
     }
   },

@@ -25,4 +25,4 @@
 - 仅统计**驻留中**的会话；冷（未驻留）会话不回读持久化日志，面板显示空态提示。
 - 子代理（subagent）的调用不在主会话事件流内，不参与统计。
 - PTC 预设下模型直接可见的工具条目只有 `run_code`；程序内绑定无法通过 `ctx.tools` 枚举，「显示全部」只能列出可枚举的条目。
-- 与 Better Sidebar 兼容：注册走原生 `sidebarRightTabs` 通道。
+- 与 Better Sidebar 兼容：原生右侧栏注册走 `sidebarRightTabs`；检测到 `betterSidebar` 服务时，另以 `bottomOnly` 描述符注册到其底部工作台。该描述符不会重复注册原生右侧栏类型，面板在底部工作台不可见或非活动标签时会暂停轮询。
