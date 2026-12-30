@@ -1,6 +1,6 @@
 {
   "name": "dsh-capability-map",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "DeepSeek Harness plugin: a capability map for skills, tools and MCP tools in the right sidebar and Better Sidebar's bottom workbench.",
   "keywords": [
     "dsh",
@@ -16,7 +16,7 @@
   },
   "license": "MIT",
   "engines": {
-    "dsh": "^0.3.0-rc.2"
+    "dsh": "^0.4.0-rc.1"
   },
   "type": "module",
   "scripts": {

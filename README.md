@@ -92,12 +92,12 @@ See [docs/DETAIL.md](./docs/DETAIL.md) for details and limitations (resident ses
 
 ## Installation
 
-This package follows the DSH bundle/plugin convention:
+This package requires DeepSeek Harness `^0.4.0-rc.1` and follows the DSH bundle/plugin convention:
 
 ```json
 {
   "dependencies": {
-    "dsh-capability-map": "^1.5.0"
+    "dsh-capability-map": "^1.6.0"
   }
 }
 ```

@@ -79,12 +79,12 @@ profile 的依赖表与安装根目录取自运行时 profile 上下文（兜底
 
 ## 安装
 
-本包遵循 DSH bundle/plugin 规范：
+本包要求 DeepSeek Harness `^0.4.0-rc.1`，并遵循 DSH bundle/plugin 规范：
 
 ```json
 {
   "dependencies": {
-    "dsh-capability-map": "^1.5.0"
+    "dsh-capability-map": "^1.6.0"
   }
 }
 ```

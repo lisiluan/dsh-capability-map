@@ -689,6 +689,7 @@ export function apply(ctx, config = {}) {
   function skillLookupOptions(session) {
     let cwd
     let host
+    let hostIsOnlyMachine = false
     const workingDirectory = ctx.get?.('workingDirectory')
     try {
       const target = workingDirectory?.host?.(session)
@@ -713,22 +714,51 @@ export function apply(ctx, config = {}) {
       const legacyCwd = session?.workingDirectory
       if (typeof legacyCwd === 'string' && legacyCwd !== '') cwd = legacyCwd
     }
-    if (host !== undefined) return { cwd, host }
+    if (host !== undefined) {
+      try {
+        const policy = ctx.get?.('execHostPolicy')
+        if (policy !== undefined && policy !== null && typeof policy.canSwitchHosts === 'function') {
+          hostIsOnlyMachine = policy.canSwitchHosts(session) === false
+        } else {
+          // DSH before 0.3.0-rc.3 exposed the same decision as a service flag.
+          const legacy = ctx.get?.('toolExecHosts')
+          hostIsOnlyMachine = legacy?.allowHostSwitch === false
+        }
+      } catch { /* the policy is not ready for this Session */ }
+      return hostIsOnlyMachine
+        ? { cwd, host, hostIsOnlyMachine: true }
+        : { cwd, host }
+    }
     return cwd === undefined ? {} : { cwd }
   }
 
   async function availableSkills(sessionId, session, provenance) {
     const lookup = skillLookupOptions(session)
+    const summarizeAvailable = (list) => {
+      // Match DSH's model-facing skill catalog: when the selected execution
+      // host is the Agent's only machine, skills whose resources live on this
+      // local machine (and carry no host) are not callable from that Agent.
+      const usable = Array.isArray(list)
+        ? list.filter(skill => {
+            if (lookup.host === undefined || lookup.hostIsOnlyMachine !== true) return true
+            const base = skill?.resourceBase
+            if (base === undefined || base === null) return true
+            if (base?.kind === 'url') return true
+            return base?.kind === 'directory' && base.host === lookup.host
+          })
+        : []
+      return toSummaries(usable, provenance)
+    }
     try {
       const agent = ctx.agents?.get?.(sessionId)
       const scoped = agent?.ctx?.reflect?.get?.('skills')
       if (scoped && typeof scoped.list === 'function') {
         // `scope` selects the preset-composed layer —exactly what the
         // `skills/list` Remote behind the "/" menu resolves for the session.
-        return toSummaries(await scoped.list({ ...lookup, scope: agent }), provenance)
+        return summarizeAvailable(await scoped.list({ ...lookup, scope: agent }))
       }
     } catch { /* fall through to the host registry */ }
-    return toSummaries(await ctx.skills.list(lookup), provenance)
+    return summarizeAvailable(await ctx.skills.list(lookup))
   }
 
   /**

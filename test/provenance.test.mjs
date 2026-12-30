@@ -40,7 +40,7 @@ async function workspace(t, files) {
 }
 
 /** Mount the real route and return the summary the panel would receive. */
-async function summary({ profileDir, installDir, repoDir, skills, origins = {}, toolInfo, scopedToolInfo, agentSkills, officialTools, extraOfficialTools, cold = false, events = [], workingDirectory, toolsApi, capture }) {
+async function summary({ profileDir, installDir, repoDir, skills, origins = {}, toolInfo, scopedToolInfo, agentSkills, officialTools, extraOfficialTools, cold = false, events = [], workingDirectory, execHostPolicy, toolExecHosts, toolsApi, capture }) {
   const routes = []
   const skillListOptions = []
   const agentSkillListOptions = []
@@ -67,7 +67,9 @@ async function summary({ profileDir, installDir, repoDir, skills, origins = {}, 
   const ctx = {
     get: name => (name === 'profileContext'
       ? { name: 'test', dir: profileDir, installAnchor: join(installDir, 'package.json') }
-      : name === 'workingDirectory' ? workingDirectory : undefined),
+      : name === 'workingDirectory' ? workingDirectory
+        : name === 'execHostPolicy' ? execHostPolicy
+          : name === 'toolExecHosts' ? toolExecHosts : undefined),
     effect: fn => fn(),
     webServer: { register: route => { routes.push(route); return () => {} } },
     sessions: { get: () => (cold ? undefined : session) },
@@ -406,6 +408,112 @@ test('availableSkills passes the live working directory and execution host to sk
     cwd: join(roots.repoDir, 'remote'),
     host: 'remote-host',
   })
+})
+
+test('availableSkills marks a host as the only machine when execHostPolicy cannot switch hosts', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({
+    ...roots,
+    skills: [],
+    capture,
+    workingDirectory: {
+      host: () => ({ id: 'remote-host', cwd: join(roots.repoDir, 'remote') }),
+    },
+    execHostPolicy: { canSwitchHosts: () => false },
+  })
+  assert.deepEqual(capture.skillListOptions[0], {
+    cwd: join(roots.repoDir, 'remote'),
+    host: 'remote-host',
+    hostIsOnlyMachine: true,
+  })
+})
+
+test('availableSkills keeps hostIsOnlyMachine unset when execHostPolicy allows switching', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({
+    ...roots,
+    skills: [],
+    capture,
+    workingDirectory: {
+      host: () => ({ id: 'remote-host', cwd: join(roots.repoDir, 'remote') }),
+    },
+    execHostPolicy: { canSwitchHosts: () => true },
+  })
+  assert.deepEqual(capture.skillListOptions[0], {
+    cwd: join(roots.repoDir, 'remote'),
+    host: 'remote-host',
+  })
+})
+
+test('availableSkills supports the pre-0.4 toolExecHosts host-switch flag', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const capture = {}
+  await summary({
+    ...roots,
+    skills: [],
+    capture,
+    workingDirectory: {
+      host: () => ({ id: 'remote-host', cwd: join(roots.repoDir, 'remote') }),
+    },
+    toolExecHosts: { allowHostSwitch: false },
+  })
+  assert.deepEqual(capture.skillListOptions[0], {
+    cwd: join(roots.repoDir, 'remote'),
+    host: 'remote-host',
+    hostIsOnlyMachine: true,
+  })
+})
+
+test('availableSkills hides local-host skills when the execution host is the only machine', async t => {
+  const roots = await workspace(t, {
+    'profile/package.json': JSON.stringify({ name: 'dsh-profile-test' }),
+  })
+  const payload = await summary({
+    ...roots,
+    skills: [
+      {
+        name: 'remote-skill',
+        description: 'remote',
+        source: 'project-dsh',
+        resourceBase: { kind: 'directory', path: '/remote/skills/remote-skill', host: 'remote-host' },
+      },
+      {
+        name: 'local-skill',
+        description: 'local',
+        source: 'user-dsh',
+        resourceBase: { kind: 'directory', path: '/local/skills/local-skill' },
+      },
+      {
+        name: 'url-skill',
+        description: 'url',
+        source: 'custom',
+        resourceBase: { kind: 'url', url: 'https://example.com/skill.md' },
+      },
+      {
+        name: 'virtual-skill',
+        description: 'virtual',
+        source: 'runtime',
+        provider: 'unknown-provider',
+      },
+    ],
+    workingDirectory: {
+      host: () => ({ id: 'remote-host', cwd: '/remote/project' }),
+    },
+    execHostPolicy: { canSwitchHosts: () => false },
+  })
+  assert.deepEqual(payload.availableSkills.map(skill => skill.name), [
+    'remote-skill',
+    'url-skill',
+    'virtual-skill',
+  ])
 })
 
 test('availableSkills falls back to the Session header cwd without a working directory service', async t => {
